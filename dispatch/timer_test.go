@@ -22,6 +22,7 @@ import (
 	"math/rand"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/alertmanager/config"
@@ -131,6 +132,38 @@ func TestSyncTimer(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("timed out waiting for dispatcher to finish")
 		}
+	}
+}
+
+func TestSyncTimer_FirstFlush(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		hasSchedule bool
+		wantDelay   time.Duration
+	}{
+		{"existing group", true, 600 * time.Millisecond},
+		{"new group", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				now := time.Now()
+				labels := model.LabelSet{"alertname": "test"}
+				route := &Route{RouteOpts: RouteOpts{GroupInterval: 5 * time.Minute, GroupWait: 30 * time.Second}}
+				fl, err := flushlog.New(flushlog.Options{Retention: time.Hour})
+				require.NoError(t, err)
+				if tc.hasSchedule {
+					first := now.Add(-route.RouteOpts.GroupInterval + tc.wantDelay)
+					require.NoError(t, fl.Log(uint64(labels.Fingerprint()), first, now, time.Hour))
+				}
+				group := newAggrGroup(t.Context(), labels, route, nil, promslog.NewNopLogger(), NewSyncTimerFactory(fl, func() int { return 1 }), nil)
+				defer group.timer.Stop(false)
+				alert := newAlert(labels)
+				alert.StartsAt = now.Add(-time.Hour)
+				alert.EndsAt = now.Add(time.Hour)
+				group.insert(alert)
+				require.Equal(t, tc.wantDelay, (<-group.timer.C()).Sub(now))
+			})
+		})
 	}
 }
 
