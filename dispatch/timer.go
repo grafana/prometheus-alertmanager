@@ -84,6 +84,7 @@ type syncTimer struct {
 	logger           *slog.Logger
 	groupFingerprint uint64
 	groupInterval    time.Duration
+	joinedSchedule   bool
 }
 
 type FlushLog interface {
@@ -103,7 +104,6 @@ func NewSyncTimerFactory(
 		groupFingerprint uint64,
 	) Timer {
 		st := &syncTimer{
-			t:                time.NewTimer(o.GroupWait),
 			flushLog:         flushLog,
 			position:         position,
 			logger:           l,
@@ -111,6 +111,15 @@ func NewSyncTimerFactory(
 			groupFingerprint: groupFingerprint,
 		}
 
+		delay := o.GroupWait
+		now := time.Now()
+		if _, next, err := st.getNextTick(now, now); err == nil {
+			delay = time.Until(next)
+			st.joinedSchedule = true
+		} else if !errors.Is(err, flushlog.ErrNotFound) {
+			l.Error("failed to calculate first tick", "err", err)
+		}
+		st.t = time.NewTimer(delay)
 		return st
 	}
 }
@@ -187,6 +196,10 @@ func (st *syncTimer) Reset(pipelineTime time.Time) bool {
 }
 
 func (st *syncTimer) Flush() bool {
+	// An old alert can bypass group_wait, but not an existing group's scheduled tick.
+	if st.joinedSchedule {
+		return false
+	}
 	return st.t.Reset(0)
 }
 
