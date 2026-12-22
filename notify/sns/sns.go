@@ -106,9 +106,11 @@ func (n *Notifier) createSNSClient(tmpl func(string) string) (*sns.SNS, error) {
 		creds = credentials.NewStaticCredentials(n.conf.Sigv4.AccessKey, string(n.conf.Sigv4.SecretKey), "")
 	}
 	sess, err := session.NewSessionWithOptions(session.Options{
+		// The API URL is not set on the session: credential providers created
+		// from the session (e.g. STS for web identity) would also use it. It is
+		// set on the SNS client only.
 		Config: aws.Config{
-			Region:   aws.String(n.conf.Sigv4.Region),
-			Endpoint: aws.String(tmpl(n.conf.APIUrl)),
+			Region: aws.String(n.conf.Sigv4.Region),
 		},
 		Profile: n.conf.Sigv4.Profile,
 	})
@@ -136,7 +138,7 @@ func (n *Notifier) createSNSClient(tmpl func(string) string) (*sns.SNS, error) {
 		creds = stscreds.NewCredentials(stsSess, n.conf.Sigv4.RoleARN)
 	}
 	// Use our generated session with credentials to create the SNS Client.
-	client := sns.New(sess, &aws.Config{Credentials: creds, HTTPClient: n.client})
+	client := sns.New(sess, &aws.Config{Credentials: creds, HTTPClient: n.client, Endpoint: aws.String(tmpl(n.conf.APIUrl))})
 	// We will always need a region to be set by either the local config or the environment.
 	if aws.StringValue(sess.Config.Region) == "" {
 		return nil, fmt.Errorf("region not configured in sns.sigv4.region or in default credentials chain")
